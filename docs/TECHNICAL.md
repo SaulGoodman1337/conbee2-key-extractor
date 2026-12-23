@@ -36,12 +36,21 @@ The body is encrypted with XTEA (32 rounds, 128-bit key, big-endian words) in EC
 
 ## How the patch was found
 
-This was done once during research. Users of the script do not need to repeat it.
+This was done once during research. Users of `extract_key.py` do not need to repeat it. `research/decrypt_oracle.py` automates steps 1 to 3.
 
 1. Firmware from `0x26860700` on has a read command that GCFFlasher uses to dump the settings. It refuses to read the bootloader and the application code, but it does read `0x5100`-`0x90FF`.
 2. The bootloader also accepts containers with a target address inside that range. Encrypted blocks from the official firmware were written there. The bootloader decrypted them, and the read command returned the plaintext.
 3. Repeating this for all distinct blocks gave the plaintext of the firmware, still without the key.
 4. That plaintext was used to locate the range check of the read command.
+
+### The oracle in detail
+
+The official image has 17,851 distinct encrypted blocks. One of them is the known zero block. The other 17,850 are processed in ten rounds of up to 1,920 blocks:
+
+1. **Learn the checksums.** Each round is uploaded once to `0x5300` with checksum 0. The bootloader answers `#INVALID CRC 0x..` with the checksum it calculated. Stock GCFFlasher does not show this message, so `research/gcfflasher-show-bootloader-output.patch` makes it print all received bytes.
+2. **Replug the stick** to leave the state after the rejected uploads.
+3. **Decrypt.** For each round, the official firmware is flashed, the blocks are uploaded with the correct checksum, and the plaintext is read back from `0x5300`.
+4. **Assemble.** The plaintext blocks are put in the order of the official image. The CRC-8 of the result must match the header.
 
 ## The patch
 
@@ -76,11 +85,23 @@ The script treats each 16-byte window of the bootloader as a possible key:
 1. Encrypt eight zero bytes and compare the result with the known zero block of the official firmware.
 2. On a match, decrypt the whole official firmware in memory and compare its CRC-8 with the header.
 
-The first test alone compares 64 bits, so a false match among about 20,000 windows is practically impossible. The decrypted firmware is never written to disk.
+The first test alone compares 64 bits, so a false match among about 20,000 windows is practically impossible. `extract_key.py` never writes the decrypted firmware to disk.
+
+## Packing your own firmware
+
+`pack_firmware.py` calculates the CRC-8 of the raw image, encrypts all whole blocks with the key, and adds the header. Repacking decrypted official images this way gives files identical to the originals.
+
+Your firmware must meet these conditions:
+
+- It is linked for flash address `0x5000` and starts with the vector table.
+- It ends below `0x3EF00`, where the settings and the MAC address are stored.
+- It clears the update flag at `0x4FFF` early at every start. Otherwise a later start erases the first page of your firmware, and the stick stays in the bootloader. See section 7 of the manufacturer's [hardware notes](https://github.com/dresden-elektronik/phoscon-rcp/blob/HEAD/docs/hardware_samr21.md).
+
+The bootloader starts the application without checking its contents. If your firmware does not start, replug the stick and flash an official firmware within about five seconds.
 
 ## Safety
 
-- Both images have the target address `0x5000`. The script never sends a container that targets the bootloader or the settings.
-- The original firmware is restored after success and after errors, including an interruption with Ctrl-C.
+- `extract_key.py` only sends images with the target address `0x5000`, `decrypt_oracle.py` also writes to `0x5300`-`0x8EFF`. The scripts never send a container that targets the bootloader or the settings.
+- The official firmware, or the one given with `--restore`, is flashed again after success and after errors, including an interruption with Ctrl-C.
 - The temporary firmware files are deleted at the end.
 - An existing key file is never overwritten.

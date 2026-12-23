@@ -1,0 +1,17 @@
+diff --git a/gcf.c b/gcf.c
+index 8f3055b..39b7b93 100644
+--- a/gcf.c
++++ b/gcf.c
+@@ -2147,7 +2147,11 @@ void GCF_Received(GCF *gcf, const unsigned char *data, int len)
+ 
+     Assert(len > 0);
+ 
+-    /*gcfDebugHex(gcf, "recv", data, len);*/
++    /* print everything received, so that scripts can read bootloader messages */
++    PL_Printf(DBG_INFO, "RXRAW:");
++    for (i = 0; i < len; i++)
++        PL_Printf(DBG_INFO, " %02X", data[i]);
++    PL_Printf(DBG_INFO, "\n");
+ 
+ #ifdef USE_SNIFF
+     if (gcf->task == T_SNIFF)

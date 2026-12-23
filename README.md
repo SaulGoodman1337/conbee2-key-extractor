@@ -30,7 +30,31 @@ The script asks before it changes anything. Do not unplug the stick unless the s
 
 The key is saved to `conbee2_key.bin` (16 bytes, readable only by you).
 
-## Options
+## Contents
+
+| File | Purpose |
+|---|---|
+| `extract_key.py` | Extracts the key from your stick. This is the only script you need for that |
+| `pack_firmware.py` | Encrypts your own firmware with the key so that the stick accepts it |
+| `research/decrypt_oracle.py` | Shows how the method was found. Not needed for extracting the key |
+
+## Flash your own firmware
+
+You need a raw binary that is linked for flash address `0x5000`.
+
+```bash
+python3 pack_firmware.py my-firmware.bin my-firmware.GCF
+```
+
+Then flash it with the GCFFlasher that `extract_key.py` has built. Replace the port with your own:
+
+```bash
+./build/gcfflasher/build/GCFFlasher -t 60 -d /dev/ttyACM0 -f my-firmware.GCF
+```
+
+`pack_firmware.py` checks the size, the vector table and the start address. It cannot check whether your firmware works. Read [what your firmware must do](docs/TECHNICAL.md#packing-your-own-firmware) first.
+
+## Options of extract_key.py
 
 | Option | Purpose |
 |---|---|
@@ -75,6 +99,16 @@ Only the **ConBee II**. The ConBee I, ConBee III, RaspBee and RaspBee II are not
 5. Find the key in the bootloader and verify it against the official firmware.
 
 The full explanation is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
+
+## Research tool
+
+`research/decrypt_oracle.py` decrypts the official firmware with your own stick and without the key. This is how the nine-byte patch was found. It takes about 15 minutes, flashes the stick more than 30 times, and asks you to replug it once. If it stops, run it again and it continues.
+
+```bash
+python3 research/decrypt_oracle.py
+```
+
+The result is manufacturer code. Keep it to yourself.
 
 ## Please do not share
 
