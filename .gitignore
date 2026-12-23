@@ -1,0 +1,11 @@
+# Never publish keys, firmware or flash dumps
+*.bin
+*.key
+*.GCF
+*.gcf
+*.srec
+*.hex
+
+/build/
+__pycache__/
+.DS_Store
