@@ -138,8 +138,10 @@ class FlowTest(unittest.TestCase):
         self.firmware = self.file("fw.GCF", GCF)
         self.output = os.path.join(self.dir, "key")
         self.flasher = self.file("flasher", (
-            "#!/bin/sh\nfor f; do :; done\nbasename \"$f\" >> '%s'\necho 'firmware successful written'\n"
-            % self.log).encode())
+            "#!%s\nimport os, select, sys\n"
+            "if select.select([0], [], [], 0.2)[0]:\n    sys.exit('stdin was closed')  # like the real GCFFlasher\n"
+            "open(%r, 'a').write(os.path.basename(sys.argv[-1]) + '\\n')\n"
+            "print('firmware successful written')\n" % (sys.executable, self.log)).encode())
         os.chmod(self.flasher, stat.S_IRWXU)
         for name, value in (("check_firmware", lambda data: data), ("PATCHED_CRC8", 0)):
             patcher = mock.patch.object(ek, name, value)

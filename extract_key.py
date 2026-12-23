@@ -90,6 +90,12 @@ def decrypt_body(key, body):
     return b"".join(blocks) + body[end:]
 
 
+def encrypt_body(key, plain):
+    end = len(plain) - len(plain) % 8
+    blocks = (xtea_encrypt_block(key, plain[i:i + 8]) for i in range(0, end, 8))
+    return b"".join(blocks) + plain[end:]
+
+
 def crc8(data):
     crc = 0
     for byte in data:
@@ -274,12 +280,14 @@ def find_device():
 
 
 # --- Flashing ---------------------------------------------------------------
-def get_flasher(path):
+def get_flasher(path=None, patch=None):
+    """Return a GCFFlasher binary. Build it if needed, optionally with a patch."""
     if path:
         if not os.access(path, os.X_OK):
             raise ExtractError("%s is not an executable file." % path)
         return os.path.abspath(path)
-    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build", "gcfflasher")
+    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build",
+                          "gcfflasher-patched" if patch else "gcfflasher")
     binary = os.path.join(source, "build", "GCFFlasher")
     if os.path.exists(binary):
         return binary
@@ -288,16 +296,39 @@ def get_flasher(path):
         raise ExtractError("Please install first: %s (see README), or pass --gcfflasher." % ", ".join(missing))
     say("Building GCFFlasher (only needed once) ...")
     shutil.rmtree(source, ignore_errors=True)
-    for command in (
-        ["git", "clone", "--quiet", FLASHER_REPO, source],
-        ["git", "-C", source, "checkout", "--quiet", FLASHER_COMMIT],
-        ["cmake", "-S", source, "-B", os.path.join(source, "build")],
-        ["cmake", "--build", os.path.join(source, "build")],
-    ):
+    commands = [["git", "clone", "--quiet", FLASHER_REPO, source],
+                ["git", "-C", source, "checkout", "--quiet", FLASHER_COMMIT]]
+    if patch:
+        commands.append(["git", "-C", source, "apply", os.path.abspath(patch)])
+    commands += [["cmake", "-S", source, "-B", os.path.join(source, "build")],
+                 ["cmake", "--build", os.path.join(source, "build")]]
+    for command in commands:
         result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if result.returncode:
             raise ExtractError("Building GCFFlasher failed:\n" + result.stdout.decode(errors="replace"))
     return binary
+
+
+def run_flasher(flasher, device, path, retry_seconds=60):
+    """Run GCFFlasher once and return its output."""
+    # An open pipe as stdin keeps GCFFlasher from seeing end of file.
+    stdin, keep_open = os.pipe()
+    try:
+        process = subprocess.Popen([flasher, "-t", str(retry_seconds), "-d", device, "-f", path], stdin=stdin,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            output = process.communicate(timeout=150)[0]
+        except subprocess.TimeoutExpired:
+            process.kill()
+            output = process.communicate()[0]
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+    finally:
+        os.close(stdin)
+        os.close(keep_open)
+    return output.decode(errors="replace")
 
 
 def flash(flasher, device, path, attempts=3):
@@ -307,18 +338,7 @@ def flash(flasher, device, path, attempts=3):
         if attempt:
             say("  Retrying ...")
             time.sleep(5)
-        # An open pipe as stdin keeps GCFFlasher from seeing end of file.
-        process = subprocess.Popen([flasher, "-t", "60", "-d", device, "-f", path], stdin=subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        try:
-            output = process.communicate(timeout=150)[0].decode(errors="replace")
-        except subprocess.TimeoutExpired:
-            process.kill()
-            output = process.communicate()[0].decode(errors="replace")
-        except BaseException:
-            process.kill()
-            process.wait()
-            raise
+        output = run_flasher(flasher, device, path)
         if "successful written" in output:
             return
     raise ExtractError("Flashing failed. Last output of GCFFlasher:\n" + output[-800:])
